@@ -28,8 +28,10 @@ Proyeknya berbentuk monorepo Bun yang berisi 3 workspace: `apps/api` (backend Ho
 
 ## Lingkungan yang Saya Pakai Saat Menguji
 
-| Komponen | Versi |
-|---|---|
-| Bun | 1.4.4 |
-| MySQL | 8.0 (port 3306 untuk dev, 3308 untuk test) |
-| OS | Linux (Ubuntu 24.04) |
+Aplikasi saya jalankan di dua lingkungan. Hasil di bagian 4.1–4.4 berasal dari lingkungan 1, sedangkan bagian 4.5 berisi hasil menjalankan aplikasi di laptop Windows saya.
+
+| Komponen | Lingkungan 1 | Lingkungan 2 (laptop) |
+|---|---|---|
+| OS | Linux (Ubuntu 24.04) | Windows, PowerShell 5.1 |
+| Bun | 1.4.4 | 1.4.5 |
+| MySQL | 8.0 (port 3306 untuk dev, 3308 untuk test) | 8 (container Docker Desktop, port 3306 dan 3308) |

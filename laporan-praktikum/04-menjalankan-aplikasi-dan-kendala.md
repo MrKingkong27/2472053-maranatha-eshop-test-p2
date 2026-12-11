@@ -2,7 +2,7 @@
 
 ## 4.1 Prasyarat
 
-- Bun ≥ 1.1 (saya memakai 1.4.4)
+- Bun ≥ 1.1 (saya memakai 1.4.4 di Linux dan 1.4.5 di Windows)
 - Docker (untuk MySQL 8 di port 3306 dan 3308)
 - Git
 - `curl` dan `python3` jika ingin menjalankan `scripts/smoke.sh` (di Windows bisa lewat Git Bash)
@@ -188,6 +188,95 @@ TypeError: undefined is not an object (evaluating 'deps.uploads.createPresignedU
 
 **Tindakan.** Dicatat sebagai temuan. Fitur upload gambar tidak dipakai pada alur utama (checkout → approve), sehingga tidak menghalangi aplikasi untuk dijalankan.
 
-## 4.5 Kesimpulan
+## 4.5 Menjalankan di Laptop Windows
 
-Aplikasi berhasil dijalankan secara lokal: database terbentuk dan terisi data contoh, API menyala di port 8787, web menyala di port 5173, semua halaman dapat dibuka, dan alur utama (buat order → admin approve → status `paid`) berhasil diuji dengan `scripts/smoke.sh`. Kendala yang menghalangi proses menjalankan aplikasi (kendala 1 dan 2) dapat diatasi tanpa mengubah kode sumber. Kendala 3–6 merupakan temuan dari hasil analisis dan pengujian yang saya catat untuk bahan pengerjaan tugas pengujian selanjutnya.
+Setelah analisis, aplikasi juga saya jalankan di laptop saya sendiri (Windows, PowerShell 5.1, Docker Desktop, Bun 1.4.5). Langkah yang akhirnya berhasil:
+
+```powershell
+cd "$HOME\Documents"
+git clone https://github.com/MrKingkong27/2472053-maranatha-eshop-test-p2.git
+cd 2472053-maranatha-eshop-test-p2
+
+docker compose up -d mysql mysql-test
+Copy-Item .env.example .env
+Copy-Item .env apps\api\.env
+bun install
+
+cd apps\api
+bun -e "import { runMigrations } from './src/db/migrate.ts'; await runMigrations(); console.log('migrate done')"
+bun run src/seed.ts
+cd ..\..
+bun run dev
+```
+
+Untuk seed saya langsung memakai `bun run src/seed.ts` dari folder `apps/api` (bukan `bun run db:seed`), karena `DATABASE_URL` sudah terbaca dari `apps/api/.env`.
+
+**Hasil di laptop:**
+
+| Pengecekan | Hasil |
+|---|---|
+| `http://localhost:5173` | halaman Home tampil dengan bagian "Produk Terbaru" (4 produk pertama) |
+| `http://localhost:5173/products` | 8 produk tampil dengan nama dan harga sesuai data seed |
+| Tambah produk ke cart → Checkout → isi form | diarahkan ke `/order/ORD-...` dengan status `pending` dan instruksi transfer BCA |
+| Login `/admin` (password `admin123`) → Approve | order berhasil di-approve |
+| Buka lagi halaman order | status berubah menjadi `paid` |
+
+Kendala yang muncul di laptop:
+
+### Kendala 7 — Perintah `bun` tidak dikenali
+
+**Gejala.** `bun install` dan `bunx drizzle-kit migrate` menghasilkan `The term 'bun' is not recognized as the name of a cmdlet, function, script file, or operable program.`
+
+**Penyebab.** Bun belum ter-install di laptop, dan setelah di-install, PowerShell yang sudah terbuka belum membaca PATH yang baru.
+
+**Solusi yang dicoba.** Install Bun dengan `powershell -c "irm bun.sh/install.ps1 | iex"`, lalu membuka ulang PowerShell. Jika masih belum dikenali, menambahkan PATH untuk sesi itu dengan `$env:Path += ";$HOME\.bun\bin"`. Setelah itu `bun --version` menampilkan `1.4.5`.
+
+### Kendala 8 — `docker compose up` gagal karena Docker Engine belum berjalan
+
+**Gejala.** `docker compose up -d mysql mysql-test` gagal dengan pesan yang diakhiri `...dockerDesktopLinuxEngine: The system cannot find the file specified.`
+
+**Penyebab.** Aplikasi Docker Desktop belum dibuka, sehingga Docker Engine belum aktif dan perintah `docker` tidak bisa terhubung ke engine.
+
+**Solusi yang dicoba.** Membuka Docker Desktop dan menunggu sampai di pojok kiri bawah muncul status **Engine running**, lalu menjalankan ulang `docker compose up -d mysql mysql-test`. Pada percobaan pertama image `mysql:8` (±246 MB) diunduh terlebih dahulu.
+
+### Kendala 9 — `bunx drizzle-kit migrate` gagal dengan `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`
+
+**Gejala.** Solusi kendala 1 yang berhasil di lingkungan 1 ternyata gagal di laptop:
+
+```
+Error: Server requested authentication using caching_sha2_password, which needs the server's RSA public key. ...
+code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'
+```
+
+Karena migrasi gagal, `bun run src/seed.ts` juga gagal dengan `Table 'maranatha.products' doesn't exist`.
+
+**Penyebab.** MySQL 8 di container yang baru dibuat memakai autentikasi `caching_sha2_password`. Tanpa TLS, client harus boleh mengambil public key dari server. Koneksi yang dibuat drizzle-kit tidak mengaktifkan opsi `allowPublicKeyRetrieval`, sedangkan fungsi `runMigrations()` di `src/db/migrate.ts` dan `createDb()` di `src/db/client.ts` sudah memakai `allowPublicKeyRetrieval: true`. Di lingkungan 1 perintah drizzle-kit masih lolos karena MySQL di sana sudah pernah diakses dengan password sebelumnya, sehingga server tidak perlu mengirim public key lagi.
+
+**Solusi yang dicoba.** Memakai alternatif kedua dari kendala 1, yaitu memanggil `runMigrations()` langsung dari folder `apps/api`:
+
+```powershell
+bun -e "import { runMigrations } from './src/db/migrate.ts'; await runMigrations(); console.log('migrate done')"
+bun run src/seed.ts
+```
+
+Hasilnya migrasi dan seed berhasil, lalu `bun run dev` berjalan normal.
+
+### Kendala 10 — Gambar 3 produk tidak tampil
+
+**Gejala.** Di halaman Home dan `/products`, gambar **Tote Bag Kanvas**, **Stiker Pack**, dan **Gantungan Kunci** tidak muncul; yang tampil hanya teks alternatif (nama produk). Gambar 5 produk lainnya tampil normal.
+
+**Penyebab.** URL gambar ketiga produk tersebut di `apps/api/src/seed.ts` sudah tidak tersedia. Saat dibuka langsung di browser, ketiganya membalas HTTP 404:
+
+| Produk | URL di `seed.ts` | Status |
+|---|---|---|
+| Tote Bag Kanvas | `https://images.unsplash.com/photo-1544816155-12df9643f763?w=800` | 404 |
+| Stiker Pack | `https://images.unsplash.com/photo-1572375992501-4d299f48eeaa?w=800` | 404 |
+| Gantungan Kunci | `https://images.unsplash.com/photo-1602097635498-4a0b3e0e8b9c?w=800` | 404 |
+
+Sebagai pembanding, URL gambar Mug Keramik (`photo-1514228742587-6b1558fcca3d`) masih bisa dibuka.
+
+**Tindakan.** Dicatat sebagai temuan. Masalah ini hanya memengaruhi tampilan gambar; data produk, cart, checkout, dan approve tetap berjalan normal.
+
+## 4.6 Kesimpulan
+
+Aplikasi berhasil dijalankan secara lokal: database terbentuk dan terisi data contoh, API menyala di port 8787, web menyala di port 5173, semua halaman dapat dibuka, dan alur utama (buat order → admin approve → status `paid`) berhasil diuji dengan `scripts/smoke.sh`. Kendala yang menghalangi proses menjalankan aplikasi (kendala 1, 2, 7, 8, dan 9) dapat diatasi tanpa mengubah kode sumber. Kendala 3–6 dan 10 merupakan temuan dari hasil analisis dan pengujian yang saya catat untuk bahan pengerjaan tugas pengujian selanjutnya.
